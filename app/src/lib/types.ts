@@ -7,6 +7,7 @@ export interface McpTraceEntry {
   latencyMs: number;
   timestamp: string;
   cached: boolean;
+  local?: boolean;
   status: string;
   promoCapImpact: boolean;
 }
@@ -120,8 +121,7 @@ export interface VerifyCodeData {
 export interface LivePriceResult {
   available: boolean;
   modelUsed?: string;
-  summary?: string;
-  estimatedPrice?: string;
+  reportedPrice?: string;
   sources?: Array<{ title: string; url: string }>;
   notice?: string;
 }

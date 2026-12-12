@@ -688,8 +688,10 @@ export default function HomePage() {
         }),
       });
       const json = await safeReadJson<{
+        traces?: McpTraceEntry[];
         item?: Omit<RegistryItem, "id" | "source" | "priority" | "claimed" | "axiomsCovered">;
       }>(res);
+      if (json.traces) pushTraces(json.traces);
       if (json.item) {
         const newItem: RegistryItem = {
           id: `wish-${Date.now()}`,
@@ -731,7 +733,7 @@ export default function HomePage() {
     void verifyMerchant(newItem.merchant, true);
   }
 
-  const liveMcpCount = traces.filter((t) => !t.cached).length;
+  const liveMcpCount = traces.filter((t) => !t.cached && !t.local).length;
 
   return (
     <div className="min-h-screen pb-20">

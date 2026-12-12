@@ -20,7 +20,7 @@ interface Props {
 export function McpTraceDrawer({ open, onClose, traces }: Props) {
   if (!open) return null;
 
-  const liveCount = traces.filter((t) => !t.cached).length;
+  const liveCount = traces.filter((t) => !t.cached && !t.local).length;
   const promoCapCount = traces.filter((t) => t.promoCapImpact && !t.cached).length;
   const serversSeen = new Set(
     traces.filter((t) => t.server !== "gemini").map((t) => t.server)
@@ -53,7 +53,7 @@ export function McpTraceDrawer({ open, onClose, traces }: Props) {
 
         <div className="border-b border-stone-200 bg-stone-50 px-5 py-3 text-xs leading-relaxed text-stone-600">
           Live calls in <strong>GiftForward</strong> across{" "}
-          <strong>3 MCP servers + Gemini 4 Neon</strong>:{" "}
+          <strong>3 MCP servers + Gemini</strong>:{" "}
           <code className="rounded bg-rose-100/80 px-1 py-0.5 text-[11px] text-rose-900">
             mcp.myregistry.com/mcp/v2
           </code>
@@ -67,7 +67,7 @@ export function McpTraceDrawer({ open, onClose, traces }: Props) {
           </code>
           , and{" "}
           <code className="rounded bg-amber-100/80 px-1 py-0.5 text-[11px] text-amber-900">
-            gemini-4-neon + google_search
+            Gemini · wish parsing and price search
           </code>
           .
         </div>
@@ -114,6 +114,7 @@ export function McpTraceDrawer({ open, onClose, traces }: Props) {
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
                       t.status === "VERIFIED_OK" ||
                       t.status === "ok" ||
+                      t.status.endsWith("success") ||
                       t.status === "graded"
                         ? "bg-emerald-100 text-emerald-800"
                         : t.status === "CONFIDENT_NO" ||
@@ -123,18 +124,18 @@ export function McpTraceDrawer({ open, onClose, traces }: Props) {
                         : "bg-stone-100 text-stone-700"
                     }`}
                   >
-                    {t.status}
+                    {t.cached ? "cached" : t.status}
                   </span>
                 </div>
 
                 <div className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 font-mono text-[11px] text-stone-700 break-all">
-                  {JSON.stringify(t.args)}
+                  {t.server === "gemini" ? t.endpoint : JSON.stringify(t.args)}
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
                   <span className="inline-flex items-center gap-1">
                     <Clock className="h-3 w-3" />
-                    {t.cached ? "cached (1ms)" : `${t.latencyMs}ms live`}
+                    {t.local ? "local fallback" : t.cached ? "cached" : `${t.latencyMs}ms live`}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <CheckCircle2 className="h-3 w-3 text-emerald-600" />

@@ -101,6 +101,7 @@ export function RegistryCard({
   const [loadingCheckout, setLoadingCheckout] = useState(false);
 
   const [priceData, setPriceData] = useState<LivePriceResult | null>(null);
+  const [priceTrace, setPriceTrace] = useState<McpTraceEntry | null>(null);
   const [loadingPrice, setLoadingPrice] = useState(false);
 
   const [promoInput, setPromoInput] = useState("");
@@ -178,7 +179,14 @@ export function RegistryCard({
 
   async function runLivePrice() {
     setActiveTab("price");
-    if (priceData) return;
+    if (loadingPrice) return;
+    if (priceData?.available && priceTrace && Date.now() - Date.parse(priceTrace.timestamp) < 300_000) {
+      onTrace({
+        ...priceTrace, id: crypto.randomUUID(), timestamp: new Date().toISOString(),
+        status: "cached", cached: true, latencyMs: 0,
+      });
+      return;
+    }
     setLoadingPrice(true);
     try {
       const res = await fetch("/api/gemini/enrich", {
@@ -191,16 +199,14 @@ export function RegistryCard({
         }),
       });
       const json = await safeReadJson<{
-        trace?: McpTraceEntry;
-        data: LivePriceResult;
+        traces?: McpTraceEntry[];
+        data?: LivePriceResult;
       }>(res);
-      if (json.trace) onTrace(json.trace);
-      setPriceData(json.data);
-    } catch (e) {
-      setPriceData({
-        available: false,
-        notice: e instanceof Error ? e.message : "Failed to check live price",
-      });
+      json.traces?.forEach(onTrace);
+      setPriceTrace(json.traces?.at(-1) ?? null);
+      setPriceData(json.data ?? { available: false });
+    } catch {
+      setPriceData({ available: false });
     } finally {
       setLoadingPrice(false);
     }
@@ -446,7 +452,7 @@ export function RegistryCard({
             [
               ["truth", "Good gift?", runTruthConsult],
               ["deals", "Promo codes", runCheckoutResolve],
-              ["price", "Live price", runLivePrice],
+              ["price", "Check price", runLivePrice],
             ] as const
           ).map(([tab, label, run]) => (
             <button
@@ -897,14 +903,10 @@ export function RegistryCard({
               <Loader2 className="h-4 w-4 animate-spin" />
               Searching current prices
             </div>
-          ) : priceData?.available ? (
+          ) : priceData?.available && priceData.reportedPrice && priceData.sources?.length ? (
             <div className="mt-2.5 space-y-2 text-xs text-stone-800">
-              {priceData.estimatedPrice && (
-                <div className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-emerald-800 shadow-2xs ring-1 ring-amber-200/80">
-                  Price found: {priceData.estimatedPrice}
-                </div>
-              )}
-              <p className="leading-relaxed">{priceData.summary}</p>
+              <p className="font-semibold">Search result · {priceData.reportedPrice}</p>
+              <p>Not verified at checkout. Confirm the item and current price with the store.</p>
               {priceData.sources && priceData.sources.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {priceData.sources.map((s) => (
@@ -925,7 +927,10 @@ export function RegistryCard({
           ) : (
             <p className="mt-2 text-xs leading-relaxed text-amber-900/90">
               {priceData?.notice ||
-                "Live price check unavailable. Add GEMINI_API_KEY in Vercel Environment Variables."}
+                "Live price verification is unavailable. Check the store directly."}
+              {item.estimatedPrice > 0 && (
+                <span className="mt-1 block">Gift list estimate · ${item.estimatedPrice} (unverified)</span>
+              )}
             </p>
           )}
         </div>
