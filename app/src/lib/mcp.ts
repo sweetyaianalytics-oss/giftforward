@@ -123,20 +123,17 @@ async function rawRpc(
   }
 
   const raw = await res.text();
-  if (res.status === 429) {
-    const wait = Math.min(Number(res.headers.get("retry-after") || 5), 15);
-    const err = new Error(`MCP ${server} rate_limited`) as Error & {
-      retryAfter?: number;
-    };
-    err.retryAfter = wait;
-    throw err;
-  }
-  if (!res.ok) {
-    throw new Error(`MCP ${server} HTTP ${res.status}: ${raw.slice(0, 300)}`);
-  }
+  if (res.status === 429) throw new Error("MCP rate limit");
+  if (!res.ok) throw new Error(`MCP ${server} HTTP ${res.status}`);
 
   const ctype = res.headers.get("content-type") || "";
-  return parseSseOrJson(raw, ctype, reqId);
+  const reply = parseSseOrJson(raw, ctype, reqId);
+  if (reply.id !== undefined && reply.id !== reqId) throw new Error("Unexpected MCP response");
+  if (reply.error) {
+    if (/quota|rate.limit|429/i.test(JSON.stringify(reply.error))) throw new Error("MCP rate limit");
+    throw new Error("MCP request failed");
+  }
+  return reply;
 }
 
 // One handshake per server, shared by every call that arrives while it is in flight.
@@ -206,9 +203,9 @@ export async function callMcpTool(
   server: ServerKey,
   tool: string,
   args: Record<string, unknown>,
-  options: { useCache?: boolean; forceRefresh?: boolean; retried?: boolean } = {}
+  options: { useCache?: boolean; forceRefresh?: boolean } = {}
 ): Promise<McpToolCallOutput> {
-  if (!options.useCache || options.retried) return callMcpToolOnce(server, tool, args, options);
+  if (!options.useCache) return callMcpToolOnce(server, tool, args, options);
   const key = `${server}:${tool}:${JSON.stringify(args)}`;
   const pending = callsInFlight.get(key);
   if (pending) return pending;
@@ -221,7 +218,7 @@ async function callMcpToolOnce(
   server: ServerKey,
   tool: string,
   args: Record<string, unknown>,
-  options: { useCache?: boolean; forceRefresh?: boolean; retried?: boolean } = {}
+  options: { useCache?: boolean; forceRefresh?: boolean } = {}
 ): Promise<McpToolCallOutput> {
   const { url: endpoint } = getEndpoint(server);
   const cacheKey = `${server}:${tool}:${JSON.stringify(args)}`;
@@ -261,23 +258,10 @@ async function callMcpToolOnce(
   try {
     rpcRes = await rawRpc(server, "tools/call", { name: tool, arguments: args });
   } catch (err) {
-    const typedErr = err as Error & { retryAfter?: number };
-    if (typedErr.retryAfter) {
-      if (options.retried) throw err; // second rate limit: surface it, no third call
-      await new Promise((r) => setTimeout(r, typedErr.retryAfter! * 1000));
-      return callMcpTool(server, tool, args, { ...options, retried: true });
-    }
-    // Retry once with a fresh session if the server expired our session id
+    // Reinitialize on the next request. Never replay a possibly completed write.
     sessionIds[server] = null;
     initialized[server] = false;
-    await ensureSession(server);
-    rpcRes = await rawRpc(server, "tools/call", { name: tool, arguments: args });
-  }
-
-  // A JSON-RPC error arrives with HTTP 200; without this it rendered as an empty success.
-  if (rpcRes.error) {
-    const e = rpcRes.error as { message?: string };
-    throw new Error(`MCP ${server} ${tool}: ${e.message || "rpc error"}`);
+    throw err;
   }
 
   const latencyMs = Date.now() - started;
@@ -299,21 +283,14 @@ async function callMcpToolOnce(
     }
   }
 
-  // Handle MCP-level rate_limited (HTTP 200 with retry_after)
-  const retryAfter =
-    typeof structured.retry_after === "number" ? structured.retry_after : null;
-  if (
-    result.isError &&
-    retryAfter &&
-    !options.retried &&
-    JSON.stringify(structured).includes("rate_limited")
-  ) {
-    const waitSec = Math.min(retryAfter, 15);
-    await new Promise((r) => setTimeout(r, waitSec * 1000));
-    return callMcpTool(server, tool, args, { ...options, retried: true });
+  if (!structured || typeof structured !== "object" || Array.isArray(structured) ||
+      result.isError || structured.status === "error" || structured.error ||
+      structured.status === "rate_limited" || !Object.keys(structured).length) {
+    if (/quota|rate.limit|429/i.test(JSON.stringify(result))) throw new Error("MCP rate limit");
+    throw new Error("MCP tool failed");
   }
 
-  if (useCache && Object.keys(structured).length > 0 && !result.isError) {
+  if (useCache) {
     responseCache.set(cacheKey, {
       expiresAt: Date.now() + CACHE_TTL_MS,
       structured,
@@ -337,7 +314,7 @@ async function callMcpToolOnce(
         structured.verdict ||
           structured.status ||
           structured.refusal ||
-          (result.isError ? "error" : "ok")
+          "ok"
       ),
       promoCapImpact: PROMO_CAP_TOOLS.has(tool),
     },

@@ -67,6 +67,9 @@ export async function GET(req: Request) {
     const giftsContainer =
       (giftsRes.structured.data as Record<string, unknown> | undefined) ??
       giftsRes.structured;
+    if (!Array.isArray(giftsContainer.gifts) && !Array.isArray(giftsContainer)) {
+      throw new Error("Invalid registry response");
+    }
     const rawGifts: RawMyRegistryGift[] = Array.isArray(giftsContainer.gifts)
       ? (giftsContainer.gifts as RawMyRegistryGift[])
       : Array.isArray(giftsContainer)
@@ -159,8 +162,8 @@ export async function GET(req: Request) {
     };
 
     return NextResponse.json({ registry, items, traces });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to load MyRegistry";
+  } catch {
+    const message = "Service unavailable. Please try again later.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

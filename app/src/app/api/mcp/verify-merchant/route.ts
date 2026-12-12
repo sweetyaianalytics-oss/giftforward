@@ -91,8 +91,8 @@ export async function POST(req: Request) {
     };
 
     return NextResponse.json({ data, trace });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+  } catch {
+    const message = "Service unavailable. Please try again later.";
     return NextResponse.json(
       {
         data: { status: "error", capsule: message },

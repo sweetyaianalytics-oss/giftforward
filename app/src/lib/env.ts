@@ -39,6 +39,7 @@ function readFallbackEnv(): Record<string, string> {
 export function getEnv(name: string, fallback = ""): string {
   const fromProcess = process.env[name];
   if (fromProcess && fromProcess.trim()) return fromProcess.trim();
+  if (process.env.NODE_ENV === "production") return fallback;
   const fromFile = readFallbackEnv()[name];
   if (fromFile && fromFile.trim()) return fromFile.trim();
   return fallback;

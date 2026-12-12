@@ -54,14 +54,14 @@ export async function resolveGiftDomain(gift: {
 
   if (gift.giftUrl) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(gift.giftUrl, {
+      const url = new URL(gift.giftUrl);
+      if (url.protocol !== "https:" || !/(^|\.)myregistry\.com$/i.test(url.host) ||
+          url.username || url.password) throw new Error("Invalid registry link");
+      const res = await fetch(url, {
         redirect: "manual",
-        signal: controller.signal,
+        signal: AbortSignal.timeout(3500),
         headers: { "User-Agent": "GiftProof-KidsRegistry/0.1" },
       });
-      clearTimeout(timer);
       const location = res.headers.get("location");
       if (location) {
         const extracted = hostFromRedirect(location);

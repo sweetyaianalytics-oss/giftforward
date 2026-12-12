@@ -262,8 +262,9 @@ export function RegistryCard({
           notes: `Reported from GiftForward (${item.title.slice(0, 60)})`,
         }),
       });
-      const json = await safeReadJson<{ trace?: McpTraceEntry }>(res);
+      const json = await safeReadJson<{ data?: { recorded?: boolean }; trace?: McpTraceEntry }>(res);
       if (json.trace) onTrace(json.trace);
+      if (!res.ok || json.data?.recorded !== true) throw new Error("Outcome unconfirmed");
       setReportedCodes((prev) => ({ ...prev, [codeRef]: outcome }));
     } catch {
       setReportedCodes((prev) => ({ ...prev, [codeRef]: "error" }));
@@ -470,8 +471,10 @@ export function RegistryCard({
             </button>
           ))}
           </div>
-          {!claiming ? (
-  <button
+          {!claiming && process.env.NODE_ENV === "production" ? (
+            <span className="text-sm text-stone-600">Shared claiming unavailable for this item</span>
+          ) : !claiming ? (
+            <button
               onClick={() => onToggleClaim(item.id)}
               aria-pressed={item.claimed}
               className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition ${
@@ -616,7 +619,7 @@ export function RegistryCard({
             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
               <div className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle className="h-4 w-4 text-amber-700" />
-                Axioms has no research on this kind of gift
+                {truth?.status === "error" ? "Axioms research is unavailable" : "Axioms has no research on this kind of gift"}
               </div>
               <p className="mt-1 leading-relaxed text-amber-900/90">
                 So there is no buying advice to show here. Nothing is made up to fill the gap.
@@ -773,7 +776,7 @@ export function RegistryCard({
                         </div>
 
                         <div className="mt-2.5 flex items-center justify-between border-t border-stone-100 pt-2 text-[11px] text-stone-500">
-                          <span>Did it work at checkout?</span>
+                          <span>{reportState === "error" ? "Report unconfirmed" : "Did it work at checkout?"}</span>
                           {reportState === "worked" || reportState === "failed" ? (
                             <span className="font-semibold text-emerald-700">
                               Thanks, reported to SimplyCodes
@@ -809,7 +812,7 @@ export function RegistryCard({
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                  <strong>No proven codes for this store today.</strong>{" "}
+                  <strong>{checkout.status === "error" ? "SimplyCodes verification unavailable." : "No proven codes for this store today."}</strong>{" "}
                   {checkout.refusal
                     ? `(${checkout.refusal})`
                     : "We would rather show nothing than a code that fails at checkout."}

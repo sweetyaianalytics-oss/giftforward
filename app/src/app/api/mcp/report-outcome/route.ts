@@ -43,16 +43,17 @@ export async function POST(req: Request) {
       { useCache: false }
     );
 
+    if (structured.recorded !== true) throw new Error("Outcome unconfirmed");
     return NextResponse.json({
       data: {
-        recorded: Boolean(structured.recorded ?? true),
+        recorded: true,
         outcome: structured.outcome ?? body.outcome,
         standingNote: structured.standing_note ?? text,
       },
       trace,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+  } catch {
+    const message = "Service unavailable. Please try again later.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

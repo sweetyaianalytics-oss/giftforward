@@ -25,9 +25,8 @@ export async function GET(req: Request) {
       { useCache: true }
     );
 
-    const raw = Array.isArray(structured.data)
-      ? (structured.data as Array<Record<string, unknown>>)
-      : [];
+    if (!Array.isArray(structured.data)) throw new Error("Invalid registry search response");
+    const raw = structured.data as Array<Record<string, unknown>>;
 
     const results: MyRegistrySearchResult[] = raw
       .map((r) => ({
@@ -44,8 +43,8 @@ export async function GET(req: Request) {
       .filter((r) => Number.isFinite(r.registryId) && r.registryId > 0);
 
     return NextResponse.json({ results, trace });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Search failed";
+  } catch {
+    const message = "Service unavailable. Please try again later.";
     return NextResponse.json({ error: message, results: [] }, { status: 500 });
   }
 }

@@ -102,8 +102,8 @@ export async function POST(req: Request) {
   } catch (err) {
     const raw = err instanceof Error ? err.message : "Unknown error";
     const message = isQuotaError(raw)
-      ? "Daily live promo-code quota reached (50/day on Explorer plan). Resets at 00:00 UTC — cached stores and store verification remain available."
-      : raw;
+      ? "SimplyCodes request limit reached. Try again later."
+      : "SimplyCodes unavailable. Please try again later.";
     return NextResponse.json(
       { data: { status: "error", offers: [], refusal: message }, error: message },
       { status: isQuotaError(raw) ? 200 : 500 }
