@@ -325,13 +325,23 @@ export default function HomePage() {
   const [wishInput, setWishInput] = useState("");
   const [addingWish, setAddingWish] = useState(false);
 
-  const pushTrace = useCallback((trace: McpTraceEntry) => {
-    setTraces((prev) => [trace, ...prev]);
+  const pushTraces = useCallback((incoming: McpTraceEntry[]) => {
+    setTraces((prev) => {
+      // Cached responses and shared requests can deliver the same call more than once.
+      const seen = new Set(prev.map((trace) => trace.id));
+      const fresh = incoming.filter(({ id }) => {
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      return fresh.length ? [...fresh.reverse(), ...prev] : prev;
+    });
   }, []);
 
-  const pushTraces = useCallback((newTraces: McpTraceEntry[]) => {
-    setTraces((prev) => [...newTraces.reverse(), ...prev]);
-  }, []);
+  const pushTrace = useCallback(
+    (trace: McpTraceEntry) => pushTraces([trace]),
+    [pushTraces]
+  );
 
   const verifyMerchant = useCallback(
     async (merchant: string, forceRefresh = false) => {

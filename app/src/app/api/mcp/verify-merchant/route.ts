@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
-import { unstable_cache } from "next/cache";
-import { callMcpTool } from "@/lib/mcp";
+import { cacheMcpResult, callMcpTool } from "@/lib/mcp";
 import type { MerchantVerificationData } from "@/lib/types";
 
 export const maxDuration = 60;
 
 const VERIFY_MERCHANT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 
-const cachedVerifyMerchant = unstable_cache(
+const cachedVerifyMerchant = cacheMcpResult(
   async (merchantKey: string) =>
     callMcpTool(
       "simplycodes",

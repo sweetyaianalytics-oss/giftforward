@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
-import { unstable_cache } from "next/cache";
-import { callMcpTool, inferKnownCategorySlug } from "@/lib/mcp";
+import { cacheMcpResult, callMcpTool, inferKnownCategorySlug } from "@/lib/mcp";
 import type { TruthConsultData, TruthLaw } from "@/lib/types";
 
 export const maxDuration = 60;
 
 const CONSULT_TTL_SECONDS = 24 * 60 * 60; // 24 hours — Axioms ground-truth laws are stable
 
-const cachedConsult = unstable_cache(
+const cachedConsult = cacheMcpResult(
   async (category: string, topic: string, question: string) => {
     const args: Record<string, unknown> = {};
     if (category) args.category = category;

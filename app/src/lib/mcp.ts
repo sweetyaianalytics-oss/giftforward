@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { getAxiomsConfig } from "./env";
 import type { McpTraceEntry } from "./types";
 
@@ -173,6 +174,28 @@ export interface McpToolCallOutput {
   trace: McpTraceEntry;
 }
 
+// Next caches the entire response, including the original live trace. Keep its
+// ID on replay, but only count a call when this request produced that result.
+export function cacheMcpResult<Args extends unknown[], T extends { trace: McpTraceEntry }>(
+  load: (...args: Args) => Promise<T>,
+  keyParts: string[],
+  options: { revalidate: number }
+) {
+  return async (...args: Args) => {
+    let fresh: T | undefined;
+    const cached = unstable_cache(async (...params: Args) => {
+      fresh = await load(...params);
+      return fresh;
+    }, keyParts, options);
+    const result = await cached(...args);
+    if (result === fresh) return result;
+    return {
+      ...result,
+      trace: { ...result.trace, cached: true, promoCapImpact: false },
+    };
+  };
+}
+
 const PROMO_CAP_TOOLS = new Set([
   "get_merchant_codes",
   "verify_promo_code",
@@ -211,7 +234,7 @@ async function callMcpToolOnce(
         structured: hit.structured,
         text: hit.text,
         trace: {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: crypto.randomUUID(),
           server,
           endpoint,
           tool,
@@ -302,7 +325,7 @@ async function callMcpToolOnce(
     structured,
     text,
     trace: {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: crypto.randomUUID(),
       server,
       endpoint,
       tool,

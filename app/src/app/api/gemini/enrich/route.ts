@@ -394,7 +394,7 @@ Respond concisely in 3 short sentences:
     };
 
     const trace: McpTraceEntry = {
-      id: `${Date.now()}-gem`,
+      id: crypto.randomUUID(),
       server: "gemini",
       endpoint: `${gemRes.modelUsed} + google_search`,
       tool: "google_search_live_price",

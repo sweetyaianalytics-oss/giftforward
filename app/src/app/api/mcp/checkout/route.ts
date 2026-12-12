@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { unstable_cache } from "next/cache";
-import { callMcpTool } from "@/lib/mcp";
+import { cacheMcpResult, callMcpTool } from "@/lib/mcp";
 import type { CheckoutResolveData, SimplyCodesOffer } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -11,7 +10,7 @@ function isQuotaError(msg: string): boolean {
   return /429|quota|daily limit|rate limit|limit exceeded/i.test(msg);
 }
 
-const cachedResolveCheckout = unstable_cache(
+const cachedResolveCheckout = cacheMcpResult(
   async (merchantKey: string, limit: number) => {
     const { structured, trace } = await callMcpTool(
       "simplycodes",
