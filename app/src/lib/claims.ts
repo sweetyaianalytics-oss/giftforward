@@ -52,6 +52,30 @@ function parseRecord(raw: unknown): ClaimRecord | null {
 
 /* ---------------------------------- Redis ---------------------------------- */
 
+function invalidReply(): never {
+  throw new Error("Invalid response from the claims store");
+}
+
+// The hash field, public expiry and Lua's numeric expiry must all agree.
+function redisRecord(raw: unknown, giftId: string): ClaimRecord {
+  const record = parseRecord(raw);
+  if (
+    !record || record.giftId !== giftId || !record.userId.trim() ||
+    typeof record.name !== "string" || !record.name.trim() ||
+    typeof record.claimedAt !== "string"
+  ) return invalidReply();
+  const start = Date.parse(record.claimedAt);
+  const end = Date.parse(record.expiresAt);
+  if (
+    !(end > start) || !("expiresMs" in record) || record.expiresMs !== end ||
+    new Date(start).toISOString() !== record.claimedAt ||
+    new Date(end).toISOString() !== record.expiresAt
+  ) {
+    return invalidReply();
+  }
+  return record;
+}
+
 // KEYS[1] = hash of giftId -> claim JSON. ARGV: giftId, userId, new claim JSON, now (ms), max per person.
 const CLAIM_LUA = `
 local now = tonumber(ARGV[4])
@@ -90,15 +114,25 @@ function redisStore(url: string, token: string): ClaimStore {
   const key = (registryId: number) => `giftproof:claims:${registryId}`;
 
   async function command(args: (string | number)[]): Promise<unknown> {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(args),
-      cache: "no-store",
-      signal: AbortSignal.timeout(8000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string };
-    if (!res.ok || json.error) throw new Error(`Claims store: ${json.error || `HTTP ${res.status}`}`);
+    // A timeout can occur after Redis has committed a write. Never replay it
+    // or switch to the independent file store on an uncertain result.
+    let json: unknown;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(args),
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) throw new Error();
+      json = await res.json();
+    } catch {
+      throw new Error("Could not confirm the claims store response");
+    }
+    if (!json || typeof json !== "object" || !("result" in json) ||
+        "error" in json || json.result == null) return invalidReply();
     return json.result;
   }
 
@@ -113,22 +147,27 @@ function redisStore(url: string, token: string): ClaimStore {
         record.giftId, record.userId, withMs(record), Date.now(), maxPerPerson,
       ]);
       if (out === "LIMIT") return "limit";
-      const winner = parseRecord(out);
-      if (!winner) throw new Error("Claims store returned an unreadable claim");
+      const winner = redisRecord(out, record.giftId);
+      if (!isLive(winner, Date.now())) return invalidReply();
       return winner;
     },
     async release(registryId, giftId, userId) {
       const out = await command(["EVAL", RELEASE_LUA, 1, key(registryId), giftId, userId, Date.now()]);
-      return out === "released" || out === "not_owner" ? out : "none";
+      if (out !== "released" && out !== "not_owner" && out !== "none") return invalidReply();
+      return out;
     },
     async list(registryId) {
       const out = await command(["HGETALL", key(registryId)]);
-      const flat = Array.isArray(out) ? (out as string[]) : [];
+      if (!Array.isArray(out) || out.length % 2 !== 0) return invalidReply();
+      const seen = new Set<string>();
       const now = Date.now();
       const claims: Record<string, ClaimRecord> = {};
-      for (let i = 0; i + 1 < flat.length; i += 2) {
-        const c = parseRecord(flat[i + 1]);
-        if (c && isLive(c, now)) claims[flat[i]] = c;
+      for (let i = 0; i < out.length; i += 2) {
+        const id = out[i];
+        if (typeof id !== "string" || !/^\d{1,15}$/.test(id) || seen.has(id)) return invalidReply();
+        seen.add(id);
+        const c = redisRecord(out[i + 1], id);
+        if (isLive(c, now)) claims[id] = c;
       }
       return claims;
     },
@@ -202,11 +241,17 @@ let store: ClaimStore | null | undefined;
 /** null when no shared store is configured: the site then says claiming is not set up, instead of pretending. */
 export function getClaimStore(): ClaimStore | null {
   if (store !== undefined) return store;
-  const url = getEnv("UPSTASH_REDIS_REST_URL") || getEnv("KV_REST_API_URL");
-  const token = getEnv("UPSTASH_REDIS_REST_TOKEN") || getEnv("KV_REST_API_TOKEN");
-  if (url && token) {
+  // Never mix credentials from two providers or silently switch to disk
+  // when a configured provider is missing one of its settings.
+  for (const prefix of ["UPSTASH_REDIS_REST", "KV_REST_API"]) {
+    const url = getEnv(`${prefix}_URL`);
+    const token = getEnv(`${prefix}_TOKEN`);
+    if (!url && !token) continue;
+    if (!url || !token) throw new Error("Incomplete claims store configuration");
     store = redisStore(url.replace(/\/+$/, ""), token);
-  } else if (process.env.NODE_ENV !== "production") {
+    return store;
+  }
+  if (process.env.NODE_ENV !== "production") {
     store = fileStore(getEnv("CLAIMS_DIR") || path.resolve(process.cwd(), ".cache", "claims"));
   } else {
     store = null;

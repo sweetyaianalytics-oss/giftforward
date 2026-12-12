@@ -179,7 +179,9 @@ export default function HomePage() {
   });
   const [claimBusy, setClaimBusy] = useState<Record<string, boolean>>({});
   const [claimErrors, setClaimErrors] = useState<Record<string, string>>({});
-  const [claimsLoaded, setClaimsLoaded] = useState(false);
+  const [loadedRegistry, setLoadedRegistry] = useState<number | null>(null);
+  const [claimsUnavailable, setClaimsUnavailable] = useState(false);
+  const claimsLoaded = loadedRegistry === registryId;
   const [signInFailed, setSignInFailed] = useState(false);
   const claimsSeq = useRef(0);
 
@@ -188,13 +190,20 @@ export default function HomePage() {
     const seq = ++claimsSeq.current;
     try {
       const res = await fetch(`/api/claims?registryId=${id}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("Claim lookup failed");
       const json = await safeReadJson<ClaimsState>(res);
-      if (res.ok && seq === claimsSeq.current) {
+      if (typeof json?.configured !== "boolean" || !json.claims ||
+          typeof json.claims !== "object" || Array.isArray(json.claims)) {
+        throw new Error("Invalid claim lookup");
+      }
+      if (seq === claimsSeq.current) {
         setClaims(json as ClaimsState);
-        setClaimsLoaded(true);
+        setLoadedRegistry(id);
+        setClaimsUnavailable(false);
       }
     } catch {
-      // Keep the last known claims; the next poll retries.
+      // Keep the signed-in viewer, but don't offer a claim based on stale data.
+      if (seq === claimsSeq.current) setClaimsUnavailable(true);
     }
   }, []);
 
@@ -204,12 +213,12 @@ export default function HomePage() {
     void loadClaims(registryId);
   }, [registryId, loadClaims]);
   useEffect(() => {
-    if (!sharedClaiming || sourceMode !== "myregistry") return;
+    if ((!sharedClaiming && !claimsUnavailable) || sourceMode !== "myregistry") return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void loadClaims(registryId);
     }, 15000);
     return () => clearInterval(timer);
-  }, [sharedClaiming, sourceMode, registryId, loadClaims]);
+  }, [sharedClaiming, claimsUnavailable, sourceMode, registryId, loadClaims]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -237,10 +246,10 @@ export default function HomePage() {
           window.location.href = "/sign-in";
           return;
         }
-        if (!res.ok) {
+        if (!res.ok || (method === "POST" ? json?.claim?.mine !== true : json?.released !== true)) {
           setClaimErrors((prev) => ({
             ...prev,
-            [giftId]: json.error || `Could not update the claim (HTTP ${res.status})`,
+            [giftId]: json?.error || "Could not confirm the change. Check the gift's current status.",
           }));
           setTimeout(() => setClaimErrors((prev) => ({ ...prev, [giftId]: "" })), 8000);
         }
@@ -258,12 +267,12 @@ export default function HomePage() {
   );
 
   const claimingFor = (item: RegistryItem) =>
-    item.source !== "myregistry" || !item.giftId || (claimsLoaded && !claims.configured)
+    item.source !== "myregistry" || !item.giftId || (claimsLoaded && !claims.configured && !claimsUnavailable)
       ? undefined
       : {
-          loading: !claimsLoaded,
+          loading: !claimsLoaded || claimsUnavailable,
           signedIn: Boolean(claims.viewer),
-          claim: claims.claims[item.giftId],
+          claim: claimsLoaded && !claimsUnavailable ? claims.claims[item.giftId] : undefined,
           busy: Boolean(claimBusy[item.giftId]),
           error: claimErrors[item.giftId] || undefined,
           onClaim: () => void changeClaim(item, "POST"),
@@ -783,6 +792,15 @@ export default function HomePage() {
       </header>
 
       <SeasonBar />
+
+      {claimsUnavailable && sourceMode === "myregistry" && (
+        <div role="alert" className="mx-auto mt-3 max-w-5xl rounded-xl bg-amber-50 px-5 py-3 text-sm text-amber-950">
+          We can’t check reservations right now. Claiming is paused while we retry.{" "}
+          <button onClick={() => void loadClaims(registryId)} className="font-semibold underline">
+            Check again
+          </button>
+        </div>
+      )}
 
       {signInFailed && (
         <div role="alert" className="mx-auto mt-3 flex max-w-5xl items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 sm:px-6">

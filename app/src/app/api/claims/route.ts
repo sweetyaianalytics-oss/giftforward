@@ -52,12 +52,11 @@ export async function GET(req: Request) {
   const registryId = parseRegistryId(new URL(req.url).searchParams.get("registryId"));
   if (!registryId) return NextResponse.json({ error: "Valid numeric registryId is required" }, { status: 400 });
 
-  const store = getClaimStore();
-  const ready = authConfigured() && Boolean(store);
-  if (!ready || !store) {
-    return NextResponse.json({ configured: false, viewer: null, claims: {}, maxPerPerson: MAX_CLAIMS_PER_PERSON });
-  }
   try {
+    const store = getClaimStore();
+    if (!authConfigured() || !store) {
+      return NextResponse.json({ configured: false, viewer: null, claims: {}, maxPerPerson: MAX_CLAIMS_PER_PERSON });
+    }
     const viewer = await getViewer();
     const all = await store.list(registryId);
     const claims = Object.fromEntries(Object.entries(all).map(([id, c]) => [id, publicClaim(c, viewer?.id)]));
@@ -67,9 +66,8 @@ export async function GET(req: Request) {
       claims,
       maxPerPerson: MAX_CLAIMS_PER_PERSON,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not load claims";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Could not check gift reservations." }, { status: 502 });
   }
 }
 
@@ -135,9 +133,10 @@ export async function POST(req: Request) {
       );
     }
     return NextResponse.json({ claim: publicClaim(winner, viewer.id), purchaseUrl: purchaseUrlOf(gift) });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Claim failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({
+      error: "We couldn't confirm your reservation. Refresh to check before trying again.",
+    }, { status: 502 });
   }
 }
 
@@ -150,8 +149,9 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: "Only the person who claimed a gift can release it" }, { status: 403 });
     }
     return NextResponse.json({ released: result === "released" });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Release failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({
+      error: "We couldn't confirm the release. Refresh to check before trying again.",
+    }, { status: 502 });
   }
 }
